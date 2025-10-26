@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio-to-Tactile Demo - WebAssembly</title>
+
+    <!-- Bootstrap 5 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <!-- Custom CSS -->
+    <style>
+        :root {
+            --primary-color: #4f46e5;
+            --secondary-color: #7c3aed;
+            --success-color: #059669;
+            --danger-color: #dc2626;
+            --light-bg: #f9fafb;
+            --card-bg: #ffffff;
+            --border-color: #e5e7eb;
+        }
+
+        body {
+            background-color: var(--light-bg);
+            color: #1f2937;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        }
+
+        .navbar {
+            background-color: #ffffff !important;
+            border-bottom: 2px solid var(--primary-color);
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
+        }
+
+        .navbar-brand {
+            color: #1f2937 !important;
+        }
+
+        .navbar-text {
+            color: #4b5563 !important;
+        }
+
+        .card {
+            background-color: var(--card-bg);
+            border: 1px solid var(--border-color);
+            margin-bottom: 1.5rem;
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
+        }
+
+        .card-header {
+            background-color: #f3f4f6;
+            border-bottom: 1px solid var(--border-color);
+            font-weight: 600;
+            color: #1f2937;
+        }
+
+        .btn-primary {
+            background-color: var(--primary-color);
+            border-color: var(--primary-color);
+        }
+
+        .btn-primary:hover {
+            background-color: #4f46e5;
+            border-color: #4f46e5;
+        }
+
+        .btn-success {
+            background-color: var(--success-color);
+            border-color: var(--success-color);
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+        }
+
+        .status-indicator.ready {
+            background-color: var(--success-color);
+            box-shadow: 0 0 8px var(--success-color);
+        }
+
+        .status-indicator.loading {
+            background-color: #fbbf24;
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+
+        .status-indicator.error {
+            background-color: var(--danger-color);
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.4;
+            }
+        }
+
+        .visualization-canvas {
+            width: 100%;
+            background-color: #1f2937;
+            border: 1px solid #4b5563;
+            border-radius: 4px;
+            margin-top: 1rem;
+        }
+
+        .volume-meter {
+            height: 30px;
+            background-color: #f3f4f6;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            overflow: hidden;
+            position: relative;
+            margin-bottom: 0.5rem;
+        }
+
+        .volume-meter-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--success-color), var(--primary-color));
+            transition: width 0.05s ease-out;
+            box-shadow: 0 0 10px rgba(79, 70, 229, 0.3);
+        }
+
+        .volume-meter-label {
+            position: absolute;
+            left: 10px;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 0.875rem;
+            font-weight: 600;
+            z-index: 1;
+            text-shadow: 1px 1px 2px rgba(255, 255, 255, 0.8);
+            color: #1f2937;
+        }
+
+        .channel-test-btn {
+            width: 100%;
+            margin-top: 0.25rem;
+            font-size: 0.75rem;
+            padding: 0.25rem 0.5rem;
+        }
+
+        .info-box {
+            background-color: #eef2ff;
+            border-left: 4px solid var(--primary-color);
+            padding: 1rem;
+            border-radius: 4px;
+            margin: 1rem 0;
+            color: #1f2937;
+        }
+
+        pre {
+            background-color: #f9fafb;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 1rem;
+            overflow-x: auto;
+            color: #059669;
+            font-size: 0.875rem;
+        }
+
+        .nav-tabs {
+            border-bottom: 2px solid var(--border-color);
+        }
+
+        .nav-tabs .nav-link {
+            color: #6b7280;
+            border: none;
+            border-bottom: 2px solid transparent;
+        }
+
+        .nav-tabs .nav-link:hover {
+            color: var(--primary-color);
+        }
+
+        .nav-tabs .nav-link.active {
+            color: var(--primary-color);
+            background-color: transparent;
+            border-bottom-color: var(--primary-color);
+        }
+
+        .tab-content {
+            padding: 1.5rem 0;
+        }
+    </style>
+</head>
+
+<body>
+    <!-- Navigation -->
+    <nav class="navbar navbar-dark">
+        <div class="container-fluid">
+            <span class="navbar-brand mb-0 h1">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    class="me-2">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                    <path d="M2 17l10 5 10-5M2 12l10 5 10-5" />
+                </svg>
+                Audio-to-Tactile Demo
+            </span>
+            <span class="navbar-text" id="status-display">
+                <span class="status-indicator loading"></span>
+                <span id="status-text">Loading WASM...</span>
+            </span>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <div class="container-fluid mt-4">
+        <div class="row">
+            <!-- Left Column: Controls -->
+            <div class="col-lg-4">
+                <!-- System Status Card -->
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0">System Status</h5>
+                    </div>
+                    <div class="card-body">
+                        <div id="system-info">
+                            <p><strong>WASM Module:</strong> <span id="wasm-status"
+                                    class="text-warning">Loading...</span></p>
+                            <p><strong>Sample Rate:</strong> <span id="sample-rate">-</span> Hz</p>
+                            <p><strong>Chunk Size:</strong> <span id="chunk-size">-</span> samples</p>
+                            <p><strong>Decimation:</strong> <span id="decimation">-</span>x</p>
+                            <p><strong>Frontend Channels:</strong> <span id="frontend-channels">-</span></p>
+                            <p><strong>Tactile Channels:</strong> <span id="tactile-channels">-</span></p>
+                        </div>
+
+                        <hr>
+
+                        <div id="haptic-device-info" class="mb-3">
+                            <p class="mb-2"><strong>Haptic Output Device:</strong></p>
+                            <div class="mb-2">
+                                <label for="output-device-select" class="form-label small">Select Output:</label>
+                                <select id="output-device-select" class="form-select form-select-sm">
+                                    <option value="">Loading devices...</option>
+                                </select>
+                            </div>
+                            <p id="haptic-device-status" class="text-muted small">Select a device above</p>
+                            <div id="haptic-device-details" style="display: none;">
+                                <p class="small mb-1">Channels: <span id="haptic-device-channels">-</span></p>
+                                <p class="small mb-0">Carrier: <span id="haptic-carrier-freq">-</span> Hz</p>
+                            </div>
+                        </div>
+
+                        <div class="d-grid gap-2">
+                            <button id="init-btn" class="btn btn-primary" disabled>
+                                Initialize Processor
+                            </button>
+                            <button id="init-haptic-btn" class="btn btn-success" disabled>
+                                Initialize Haptic Output
+                            </button>
+                            <button id="reset-btn" class="btn btn-secondary" disabled>
+                                Reset Processor
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Audio Input Card -->
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0">Audio Input</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label class="form-label">Test Audio</label>
+                            <audio id="test-audio" controls class="w-100">
+                                <source src="test_audio.wav" type="audio/wav">
+                            </audio>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Microphone</label>
+                            <select id="microphone-select" class="form-select mb-2">
+                                <option value="">Select microphone...</option>
+                            </select>
+                            <div class="d-grid gap-2">
+                                <button id="mic-start-btn" class="btn btn-success" disabled>
+                                    Start Microphone
+                                </button>
+                                <button id="mic-stop-btn" class="btn btn-danger" disabled>
+                                    Stop Microphone
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Processing Parameters Card -->
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0">Processing Parameters</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label for="sample-rate-input" class="form-label">Sample Rate (Hz)</label>
+                            <select id="sample-rate-input" class="form-select">
+                                <option value="16000" selected>16000</option>
+                                <option value="48000">48000</option>
+                            </select>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="chunk-size-input" class="form-label">Chunk Size</label>
+                            <select id="chunk-size-input" class="form-select">
+                                <option value="64" selected>64 (recommended)</option>
+                                <option value="128">128</option>
+                                <option value="256">256</option>
+                                <option value="512">512</option>
+                            </select>
+                            <small class="form-text text-muted">Smaller = lower latency, larger = better
+                                performance</small>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="decimation-input" class="form-label">Decimation Factor</label>
+                            <select id="decimation-input" class="form-select">
+                                <option value="1">1 (No decimation)</option>
+                                <option value="2">2</option>
+                                <option value="4">4</option>
+                                <option value="8" selected>8</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column: Visualization -->
+            <div class="col-lg-8">
+                <!-- Tabs for different visualizations -->
+                <ul class="nav nav-tabs" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link active" id="channels-tab" data-bs-toggle="tab"
+                            data-bs-target="#channels-pane" type="button" role="tab">
+                            Tactile Channels
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="waveform-tab" data-bs-toggle="tab" data-bs-target="#waveform-pane"
+                            type="button" role="tab">
+                            Waveform
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="advanced-viz-tab" data-bs-toggle="tab"
+                            data-bs-target="#advanced-viz-pane" type="button" role="tab">
+                            Advanced Viz
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="video-tab" data-bs-toggle="tab" data-bs-target="#video-pane"
+                            type="button" role="tab">
+                            Video
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="training-tab" data-bs-toggle="tab" data-bs-target="#training-pane"
+                            type="button" role="tab">
+                            Training
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="testing-tab" data-bs-toggle="tab" data-bs-target="#testing-pane"
+                            type="button" role="tab">
+                            Testing
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="console-tab" data-bs-toggle="tab" data-bs-target="#console-pane"
+                            type="button" role="tab">
+                            Console
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="tab-content">
+                    <!-- Tactile Channels Tab -->
+                    <div class="tab-pane fade show active" id="channels-pane" role="tabpanel">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">10-Channel Tactile Output</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="info-box">
+                                    <strong>Channel Mapping:</strong>
+                                    0=Baseband, 1=AA, 2=UW, 3=IH, 4=IY, 5=EH, 6=AE, 7=UH, 8=SH Fricative, 9=Fricative
+                                </div>
+
+                                <div id="volume-meters">
+                                    <!-- Volume meters will be generated dynamically -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Waveform Tab -->
+                    <div class="tab-pane fade" id="waveform-pane" role="tabpanel">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">Audio Waveform</h5>
+                            </div>
+                            <div class="card-body">
+                                <canvas id="waveform-canvas" class="visualization-canvas" height="300"></canvas>
+                                <div class="mt-3">
+                                    <small class="text-muted">Real-time audio input visualization</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Advanced Visualization Tab -->
+                    <div class="tab-pane fade" id="advanced-viz-pane" role="tabpanel">
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <h5 class="mb-0">Spectrogram (CARL Frontend)</h5>
+                                    </div>
+                                    <div class="card-body">
+                                        <div id="spectrogram-plot" style="height: 400px;"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <h5 class="mb-0">Vowel Space</h5>
+                                    </div>
+                                    <div class="card-body">
+                                        <div id="vowel-space-plot" style="height: 400px;"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row mt-3">
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <h5 class="mb-0">Enveloper Output (4 Channels)</h5>
+                                    </div>
+                                    <div class="card-body">
+                                        <div id="enveloper-plot" style="height: 300px;"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row mt-3">
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header">
+                                        <h5 class="mb-0">Tactile Output History (10 Channels)</h5>
+                                    </div>
+                                    <div class="card-body">
+                                        <div id="tactile-plot" style="height: 400px;"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Video Tab -->
+                    <div class="tab-pane fade" id="video-pane" role="tabpanel">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">Video Upload & Processing</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <label for="video-upload" class="form-label">Upload Video File</label>
+                                    <input type="file" class="form-control" id="video-upload" accept="video/*">
+                                    <small class="form-text text-muted">Supported formats: MP4, WebM, MOV</small>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label for="video-word" class="form-label">Word Label (for training)</label>
+                                    <input type="text" class="form-control" id="video-word"
+                                        placeholder="e.g., sip, zip, bait, bet">
+                                </div>
+
+                                <div class="d-grid gap-2 mb-3">
+                                    <button id="process-video-btn" class="btn btn-primary" disabled>Process
+                                        Video</button>
+                                    <button id="add-to-library-btn" class="btn btn-success" disabled>Add to
+                                        Library</button>
+                                </div>
+
+                                <div id="video-info" class="info-box" style="display: none;">
+                                    <strong>Video Info:</strong>
+                                    <p class="mb-1">Duration: <span id="video-duration">-</span>s</p>
+                                    <p class="mb-1">Haptic Frames: <span id="video-frames">-</span></p>
+                                    <p class="mb-0">Status: <span id="video-status">-</span></p>
+                                </div>
+
+                                <div class="mt-3">
+                                    <h6>Video Library</h6>
+                                    <div id="video-library-list" class="list-group">
+                                        <div class="list-group-item text-muted">No videos in library yet</div>
+                                    </div>
+                                </div>
+
+                                <div class="mt-3">
+                                    <video id="video-player" controls style="width: 100%; display: none;"></video>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Training Tab -->
+                    <div class="tab-pane fade" id="training-pane" role="tabpanel">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">Training Mode</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <label for="training-word-select" class="form-label">Select Word</label>
+                                    <select id="training-word-select" class="form-select">
+                                        <option value="">-- Select a word --</option>
+                                    </select>
+                                </div>
+
+                                <div class="mb-3">
+                                    <strong>Training Options:</strong>
+                                    <div class="btn-group w-100 mt-2" role="group">
+                                        <button id="train-video-audio-haptics" class="btn btn-primary">Video + Audio +
+                                            Haptics</button>
+                                        <button id="train-video-haptics" class="btn btn-secondary">Video +
+                                            Haptics</button>
+                                        <button id="train-haptics-only" class="btn btn-outline-primary">Haptics
+                                            Only</button>
+                                    </div>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-check-label">
+                                        <input type="checkbox" class="form-check-input" id="random-video-toggle">
+                                        Use Random Video (if multiple available)
+                                    </label>
+                                </div>
+
+                                <div class="mt-3">
+                                    <h6>Quick Word Buttons</h6>
+                                    <div id="quick-word-buttons" class="d-grid gap-2">
+                                        <p class="text-muted">Add videos to library first</p>
+                                    </div>
+                                </div>
+
+                                <div class="mt-3">
+                                    <video id="training-video-player" controls
+                                        style="width: 100%; display: none;"></video>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Testing Tab -->
+                    <div class="tab-pane fade" id="testing-pane" role="tabpanel">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">2AFC Temporal Order Test</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="info-box">
+                                    <strong>Instructions:</strong> Two words will be played in random order.
+                                    Your task is to identify which word came <strong>SECOND</strong>.
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-check-label">
+                                        <input type="checkbox" class="form-check-input" id="test-random-videos">
+                                        Use Random Videos for Each Test
+                                    </label>
+                                </div>
+
+                                <div id="test-current" class="mb-3" style="display: none;">
+                                    <div class="card bg-light">
+                                        <div class="card-body">
+                                            <h6>Current Test</h6>
+                                            <p>Words: <strong id="test-words">-</strong></p>
+                                            <button id="play-test-btn" class="btn btn-primary">Play Both Words</button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div id="test-answer" class="mb-3" style="display: none;">
+                                    <label class="form-label">Which word came SECOND?</label>
+                                    <select id="test-answer-select" class="form-select mb-2">
+                                        <option value="">-- Select answer --</option>
+                                    </select>
+                                    <button id="submit-answer-btn" class="btn btn-success">Submit Answer</button>
+                                </div>
+
+                                <div id="test-result" style="display: none;">
+                                    <!-- Result will be shown here -->
+                                </div>
+
+                                <div class="d-grid gap-2 mt-3">
+                                    <button id="start-test-btn" class="btn btn-primary btn-lg">Start New Test</button>
+                                </div>
+
+                                <div class="mt-4">
+                                    <h6>Test Statistics</h6>
+                                    <div class="row">
+                                        <div class="col-4 text-center">
+                                            <div class="card">
+                                                <div class="card-body">
+                                                    <h3 id="test-total">0</h3>
+                                                    <small>Total</small>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="col-4 text-center">
+                                            <div class="card">
+                                                <div class="card-body">
+                                                    <h3 id="test-correct">0</h3>
+                                                    <small>Correct</small>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="col-4 text-center">
+                                            <div class="card">
+                                                <div class="card-body">
+                                                    <h3 id="test-accuracy">0%</h3>
+                                                    <small>Accuracy</small>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="mt-3">
+                                    <button id="export-results-btn" class="btn btn-outline-primary">Export Results as
+                                        JSON</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Console Tab -->
+                    <div class="tab-pane fade" id="console-pane" role="tabpanel">
+                        <div class="card">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <h5 class="mb-0">Debug Console</h5>
+                                <button id="clear-console-btn" class="btn btn-sm btn-outline-secondary">Clear</button>
+                            </div>
+                            <div class="card-body">
+                                <pre id="console-output"
+                                    style="max-height: 500px; overflow-y: auto;">WebAssembly module initializing...</pre>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- Plotly for advanced visualizations -->
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+
+    <!-- WASM Module -->
+    <script src="./tactile_processor_enhanced.js"></script>
+
+    <!-- Main Application -->
+    <script src="./js/wasm-loader.js"></script>
+    <script src="./js/audio-engine.js"></script>
+    <script src="./js/visualization.js"></script>
+    <script src="./js/haptic-output.js"></script>
+    <script src="./js/video-handler.js"></script>
+    <script src="./js/advanced-visualization.js"></script>
+    <script src="./js/app.js"></script>
+</body>
+
+</html>

@@ -1,0 +1,114 @@
+# Copyright 2020-2022 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may not
+# use this file except in compliance with the License. You may obtain a copy of
+# the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations under
+# the License.
+#
+#
+# Makefile for enhanced web demo with intermediate processing visualization
+#
+# Instructions:
+#
+# 1. Install emscripten <https://emscripten.org>.
+#
+# 2. Build the js and wasm files by running `make -f Makefile.enhanced` in this directory.
+#
+# 3. Start a local server:
+#      python3 -m http.server 8080
+#    Then open http://localhost:8080/tactile_demo.html
+
+COMMON_OBJ= \
+		biquad_filter.o \
+		carl_frontend_design.o \
+		carl_frontend.o \
+		complex.o \
+		decibels.o \
+		fast_fun.o \
+		nn_ops.o \
+
+ENHANCED_DEMO_OBJ= \
+		tactile_processor_enhanced_bindings.o \
+		butterworth.o \
+		embed_vowel.o \
+		enveloper.o \
+		hexagon_interpolation.o \
+		post_processor.o \
+		tactile_processor.o \
+		tactor_equalizer.o \
+		$(COMMON_OBJ)
+
+EMCC_FLAGS=-I ../../ -I ../../src
+EMCC_FLAGS+=-O3 -funsafe-math-optimizations
+EMCC_FLAGS+=-s ENVIRONMENT=web
+EMCC_FLAGS+=-s ALLOW_MEMORY_GROWTH=1
+EMCC_FLAGS+=-s EXPORTED_FUNCTIONS='["_malloc","_free"]'
+EMCC_FLAGS+=-s EXPORTED_RUNTIME_METHODS='["ccall","cwrap","getValue","setValue","HEAPF32"]'
+EMCC_FLAGS+=-s MODULARIZE=1
+EMCC_FLAGS+=-s EXPORT_NAME='TactileProcessorModule'
+
+.PHONY: all clean rebuild
+.SUFFIXES: .cpp .c .o
+
+all: tactile_processor_enhanced.js
+
+tactile_processor_enhanced.js: $(ENHANCED_DEMO_OBJ)
+	emcc $(EMCC_FLAGS) $(ENHANCED_DEMO_OBJ) -o $@
+
+tactile_processor_enhanced_bindings.o: tactile_processor_enhanced_bindings.cpp
+	emcc $(EMCC_FLAGS) -std=c++17 -fno-rtti -fno-exceptions -c $< -o $@
+
+biquad_filter.o: ../../src/dsp/biquad_filter.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+butterworth.o: ../../src/dsp/butterworth.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+complex.o: ../../src/dsp/complex.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+decibels.o: ../../src/dsp/decibels.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+fast_fun.o: ../../src/dsp/fast_fun.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+hexagon_interpolation.o: ../../src/phonetics/hexagon_interpolation.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+nn_ops.o: ../../src/phonetics/nn_ops.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+tactile_processor.o: ../../src/tactile/tactile_processor.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+post_processor.o: ../../src/tactile/post_processor.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+tactor_equalizer.o: ../../src/tactile/tactor_equalizer.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+enveloper.o: ../../src/tactile/enveloper.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+carl_frontend_design.o: ../../src/frontend/carl_frontend_design.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+carl_frontend.o: ../../src/frontend/carl_frontend.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+embed_vowel.o: ../../src/phonetics/embed_vowel.c
+	emcc $(EMCC_FLAGS) -c $< -o $@
+
+clean:
+	$(RM) tactile_processor_enhanced.js tactile_processor_enhanced.wasm *.o
+
+rebuild: clean all
+
