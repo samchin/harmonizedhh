@@ -336,3 +336,4 @@ If issues persist:
 
 **Enjoy real haptic feedback!** 🎉
 
+

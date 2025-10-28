@@ -49,34 +49,35 @@ class AudioEngine {
      */
     async startMicrophone(deviceId = null) {
         try {
+            console.log('🎤 startMicrophone called');
+
             await this.initAudioContext();
 
             const constraints = {
                 audio: deviceId ? { deviceId: { exact: deviceId } } : true
             };
 
+            console.log('  Requesting getUserMedia...');
             const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            console.log('  ✓ Got user media stream');
             this.microphoneStream = stream;
 
+            console.log('  Creating MediaStreamSource from stream...');
             const source = this.audioContext.createMediaStreamSource(stream);
+            console.log('  ✓ MediaStreamSource created');
 
-            // Create ScriptProcessor (deprecated but works everywhere)
-            // In production, you'd use AudioWorklet
+            // Create ScriptProcessor
             const wasmChunkSize = this.wasmLoader.functions.TactileGetChunkSize();
 
-            // ScriptProcessor requires buffer size between 256-16384
-            // If WASM chunk size is smaller, use next valid power of 2
             let scriptBufferSize = wasmChunkSize;
             if (scriptBufferSize < 256) {
                 scriptBufferSize = 256;
             } else if (scriptBufferSize > 16384) {
                 scriptBufferSize = 16384;
             }
-            // Ensure it's a power of 2
             scriptBufferSize = Math.pow(2, Math.ceil(Math.log2(scriptBufferSize)));
 
-            console.log(`WASM chunk size: ${wasmChunkSize}, ScriptProcessor buffer: ${scriptBufferSize}`);
-
+            console.log(`  Creating ScriptProcessor (buffer: ${scriptBufferSize})...`);
             this.processorNode = this.audioContext.createScriptProcessor(
                 scriptBufferSize, 1, 1
             );
@@ -85,12 +86,14 @@ class AudioEngine {
                 this.processAudio(e);
             };
 
-            // Connect audio graph
+            // Connect audio graph - MUST have a destination
+            console.log('  Connecting source → processor → destination...');
             source.connect(this.processorNode);
-            this.processorNode.connect(this.audioContext.destination);
+            this.processorNode.connect(this.audioContext.destination); // This makes the processor run!
+            console.log('  ✓ Audio graph connected');
 
             this.isProcessing = true;
-            console.log('Microphone started');
+            console.log('✓ Microphone pipeline active (will process audio when received)');
 
             return true;
         } catch (error) {
@@ -121,14 +124,18 @@ class AudioEngine {
      * Process audio chunk
      */
     processAudio(audioProcessingEvent) {
-        if (!this.isProcessing) return;
-
         const inputBuffer = audioProcessingEvent.inputBuffer;
-        const outputBuffer = audioProcessingEvent.outputBuffer;
-
-        // Get input data
         const inputData = inputBuffer.getChannelData(0);
         const bufferSize = inputData.length;
+
+        // Log first few chunks to confirm audio is flowing
+        this._audioChunkCount = (this._audioChunkCount || 0) + 1;
+        if (this._audioChunkCount <= 3) {
+            console.log(`📊 Audio chunk #${this._audioChunkCount} received (${bufferSize} samples)`);
+        }
+
+        if (!this.isProcessing) return;
+
         const wasmChunkSize = this.wasmLoader.functions.TactileGetChunkSize();
 
         // Process through WASM
@@ -140,6 +147,11 @@ class AudioEngine {
                 // Get results
                 const volumeMeters = this.wasmLoader.getVolumeMeters();
                 const vowelCoord = this.wasmLoader.getVowelCoord();
+
+                // Log first chunk processing
+                if (this._audioChunkCount === 1) {
+                    console.log(`  ✓ Processed through WASM, triggering callback`);
+                }
 
                 // Trigger callback
                 if (this.onAudioProcessed) {
@@ -177,9 +189,9 @@ class AudioEngine {
                 }
             }
 
-            // Pass through audio (optional)
-            const outputData = outputBuffer.getChannelData(0);
-            outputData.set(inputData);
+            // Don't pass through audio - we only want to process it
+            // const outputData = outputBuffer.getChannelData(0);
+            // outputData.set(inputData);
 
         } catch (error) {
             console.error('Error processing audio:', error);
@@ -192,11 +204,36 @@ class AudioEngine {
     async processTestAudio(audioElement) {
         await this.initAudioContext();
 
-        const source = this.audioContext.createMediaElementSource(audioElement);
+        // Clean up existing processor if any
+        if (this.processorNode) {
+            console.log('Cleaning up existing processor...');
+            this.processorNode.disconnect();
+            this.processorNode = null;
+        }
 
-        const chunkSize = this.wasmLoader.functions.TactileGetChunkSize();
+        // Check if we already have a source for this element
+        if (!audioElement._audioSource) {
+            audioElement._audioSource = this.audioContext.createMediaElementSource(audioElement);
+        }
+        const source = audioElement._audioSource;
+
+        const wasmChunkSize = this.wasmLoader.functions.TactileGetChunkSize();
+
+        // ScriptProcessor requires buffer size between 256-16384
+        // If WASM chunk size is smaller, use next valid power of 2
+        let scriptBufferSize = wasmChunkSize;
+        if (scriptBufferSize < 256) {
+            scriptBufferSize = 256;
+        } else if (scriptBufferSize > 16384) {
+            scriptBufferSize = 16384;
+        }
+        // Ensure it's a power of 2
+        scriptBufferSize = Math.pow(2, Math.ceil(Math.log2(scriptBufferSize)));
+
+        console.log(`Test audio - WASM chunk size: ${wasmChunkSize}, ScriptProcessor buffer: ${scriptBufferSize}`);
+
         this.processorNode = this.audioContext.createScriptProcessor(
-            chunkSize, 1, 1
+            scriptBufferSize, 1, 1
         );
 
         this.processorNode.onaudioprocess = (e) => {

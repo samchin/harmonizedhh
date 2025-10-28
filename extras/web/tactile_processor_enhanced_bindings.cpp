@@ -131,12 +131,53 @@ extern "C" void EMSCRIPTEN_KEEPALIVE TactileEnhancedProcess(intptr_t input_ptr,
   std::memcpy(engine.input_buffer, input, copy_size * sizeof(float));
 
   // Process through TactileProcessor
+  // This will populate workspace with enveloper output
   TactileProcessorProcessSamples(engine.tactile_processor, input,
                                  engine.tactile_output);
 
   // Calculate output frames
   int decimation = engine.tactile_processor->decimation_factor;
-  engine.enveloper_num_frames = num_samples / decimation;
+  int num_frames = num_samples / decimation;
+  engine.enveloper_num_frames = num_frames;
+
+  // Extract enveloper output from workspace
+  // Workspace has enveloper output in interleaved format: [ch0, ch1, ch2, ch3,
+  // ch0, ch1, ...] Each frame has kEnveloperNumChannels samples
+  constexpr int kEnveloperChannels = 4;
+  float *workspace = engine.tactile_processor->workspace;
+
+  int max_frames = std::min(num_frames, kMaxBlockSize);
+  for (int i = 0; i < max_frames; ++i) {
+    for (int c = 0; c < kEnveloperChannels; ++c) {
+      int idx = i * kEnveloperChannels + c;
+      engine.enveloper_output[idx] = workspace[idx];
+    }
+  }
+
+  printf("DEBUG: Extracted enveloper data - num_samples=%d, num_frames=%d, "
+         "first values: [%.3f, %.3f, %.3f, %.3f]\n",
+         num_samples, num_frames, engine.enveloper_output[0],
+         engine.enveloper_output[1], engine.enveloper_output[2],
+         engine.enveloper_output[3]);
+
+  // Extract frontend output from processor->frame
+  // The frame is populated by CarlFrontendProcessSamples in
+  // TactileProcessorProcessSamples
+  float *frontend_frame = engine.tactile_processor->frame;
+  int num_frontend_channels =
+      CarlFrontendNumChannels(engine.tactile_processor->frontend);
+  engine.frontend_num_channels = num_frontend_channels;
+
+  int max_channels = std::min(num_frontend_channels, kMaxFrontendChannels);
+  for (int c = 0; c < max_channels; ++c) {
+    engine.frontend_output[c] = frontend_frame[c];
+  }
+
+  printf("DEBUG: Extracted frontend data - num_channels=%d, first 4 values: "
+         "[%.3f, %.3f, %.3f, %.3f]\n",
+         num_frontend_channels, engine.frontend_output[0],
+         engine.frontend_output[1], engine.frontend_output[2],
+         engine.frontend_output[3]);
 
   // Copy vowel coordinates
   engine.vowel_coord[0] = engine.tactile_processor->vowel_coord[0];

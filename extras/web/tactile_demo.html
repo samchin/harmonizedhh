@@ -243,6 +243,23 @@
                                     <option value="">Loading devices...</option>
                                 </select>
                             </div>
+                            <div class="mb-2">
+                                <label class="form-label small">Output Configuration:</label>
+                                <div class="btn-group btn-group-sm w-100" role="group">
+                                    <input type="radio" class="btn-check" name="channel-mode" id="channel-mode-6"
+                                        value="6" checked>
+                                    <label class="btn btn-outline-primary" for="channel-mode-6">6 Channels</label>
+
+                                    <input type="radio" class="btn-check" name="channel-mode" id="channel-mode-8"
+                                        value="8">
+                                    <label class="btn btn-outline-primary" for="channel-mode-8">8 Channels</label>
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <button class="btn btn-sm btn-outline-secondary w-100" id="show-mapping-btn">
+                                    Configure Channel Mapping
+                                </button>
+                            </div>
                             <p id="haptic-device-status" class="text-muted small">Select a device above</p>
                             <div id="haptic-device-details" style="display: none;">
                                 <p class="small mb-1">Channels: <span id="haptic-device-channels">-</span></p>
@@ -344,12 +361,6 @@
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="waveform-tab" data-bs-toggle="tab" data-bs-target="#waveform-pane"
-                            type="button" role="tab">
-                            Waveform
-                        </button>
-                    </li>
-                    <li class="nav-item" role="presentation">
                         <button class="nav-link" id="advanced-viz-tab" data-bs-toggle="tab"
                             data-bs-target="#advanced-viz-pane" type="button" role="tab">
                             Advanced Viz
@@ -374,6 +385,12 @@
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="motor-test-tab" data-bs-toggle="tab"
+                            data-bs-target="#motor-test-pane" type="button" role="tab">
+                            Motor Test
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
                         <button class="nav-link" id="console-tab" data-bs-toggle="tab" data-bs-target="#console-pane"
                             type="button" role="tab">
                             Console
@@ -386,31 +403,16 @@
                     <div class="tab-pane fade show active" id="channels-pane" role="tabpanel">
                         <div class="card">
                             <div class="card-header">
-                                <h5 class="mb-0">10-Channel Tactile Output</h5>
+                                <h5 clab-0">Tactile Output</h5>
                             </div>
                             <div class="card-body">
-                                <div class="info-box">
+                                <div class="info-box" id="channel-mapping-info">
                                     <strong>Channel Mapping:</strong>
-                                    0=Baseband, 1=AA, 2=UW, 3=IH, 4=IY, 5=EH, 6=AE, 7=UH, 8=SH Fricative, 9=Fricative
+                                    <span id="channel-mapping-text">Configuring...</span>
                                 </div>
 
                                 <div id="volume-meters">
-                                    <!-- Volume meters will be generated dynamically -->
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Waveform Tab -->
-                    <div class="tab-pane fade" id="waveform-pane" role="tabpanel">
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="mb-0">Audio Waveform</h5>
-                            </div>
-                            <div class="card-body">
-                                <canvas id="waveform-canvas" class="visualization-canvas" height="300"></canvas>
-                                <div class="mt-3">
-                                    <small class="text-muted">Real-time audio input visualization</small>
+                                    <!-- Waiting for channel mapping... -->
                                 </div>
                             </div>
                         </div>
@@ -644,6 +646,32 @@
                         </div>
                     </div>
 
+                    <!-- Motor Test Tab -->
+                    <div class="tab-pane fade" id="motor-test-pane" role="tabpanel">
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">Motor Test</h5>
+                            </div>
+                            <div class="card-body">
+                                <p class="text-muted mb-3">Drag your mouse within the circle to test individual motors.
+                                    Each motor will be activated based on proximity.</p>
+
+                                <div class="d-flex justify-content-center align-items-center"
+                                    style="min-height: 500px;">
+                                    <div id="motor-test-container" style="position: relative;">
+                                        <!-- SVG will be inserted here by JavaScript -->
+                                    </div>
+                                </div>
+
+                                <div class="mt-3">
+                                    <label class="form-check-label">
+                                        <input type="checkbox" id="motor-test-toggle" checked> Send data to motors
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Console Tab -->
                     <div class="tab-pane fade" id="console-pane" role="tabpanel">
                         <div class="card">
@@ -668,6 +696,28 @@
     <!-- Plotly for advanced visualizations -->
     <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
 
+    <!-- Channel Mapping Modal -->
+    <div class="modal fade" id="channel-mapping-modal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Configure Channel Mapping</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-3">
+                        Map each tactile channel to an output channel (1-8). Select "None" to disable an output.
+                    </p>
+                    <div class="row" id="channel-mapping-rows"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="save-mapping-btn">Save Mapping</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- WASM Module -->
     <script src="./tactile_processor_enhanced.js"></script>
 
@@ -677,6 +727,7 @@
     <script src="./js/visualization.js"></script>
     <script src="./js/haptic-output.js"></script>
     <script src="./js/video-handler.js"></script>
+    <script src="./js/motor-test.js"></script>
     <script src="./js/advanced-visualization.js"></script>
     <script src="./js/app.js"></script>
 </body>

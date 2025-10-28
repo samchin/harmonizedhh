@@ -15,35 +15,78 @@ class Visualization {
         this.waveformCtx = null;
         this.waveformData = [];
         this.maxWaveformPoints = 1000;
+        this.waveformEnabled = true;  // Default enabled
+        this.animationFrame = null;
     }
 
     /**
      * Initialize visualization components
      */
     init() {
-        this.createVolumeMeters();
-        this.initWaveformCanvas();
+        // Don't create volume meters yet - wait for mapping
+        this.createVolumeMetersFromMapping(null); // Show "waiting" message
+
+        // Initialize default mapping display
+        this.updateInitialMappingDisplay();
+
         console.log('Visualization initialized');
     }
 
     /**
-     * Create volume meter elements
+     * Update initial mapping display (when no custom mapping is set)
      */
-    createVolumeMeters() {
+    updateInitialMappingDisplay() {
+        const infoElement = document.getElementById('channel-mapping-text');
+        if (infoElement) {
+            // Show default tactile channel numbers
+            const defaultText = this.channelNames.map((name, idx) =>
+                `${idx}=${name}`
+            ).join(', ');
+            infoElement.textContent = defaultText;
+        }
+    }
+
+    /**
+     * Create volume meter elements based on channel mapping
+     */
+    createVolumeMetersFromMapping(mapping) {
         const container = document.getElementById('volume-meters');
         if (!container) return;
 
         container.innerHTML = '';
+        this.volumeMeters = [];
 
-        this.channelNames.forEach((name, index) => {
+        // Show "waiting" message if no mapping
+        if (!mapping || mapping.length === 0) {
+            container.innerHTML = `
+                <div class="text-center text-muted py-4">
+                    <p>⏳ Waiting for channel mapping...</p>
+                    <p class="small">Configure channel mapping in System Status tab</p>
+                </div>
+            `;
+            return;
+        }
+
+        // Create meters based on active outputs
+        const numOutputs = mapping.length;
+        for (let outputIdx = 0; outputIdx < numOutputs; outputIdx++) {
+            const tactileIndex = mapping[outputIdx];
+
+            // Skip if not mapped
+            if (tactileIndex === null || tactileIndex === undefined) {
+                continue;
+            }
+
+            const name = this.channelNames[tactileIndex];
+
             const meterDiv = document.createElement('div');
             meterDiv.className = 'mb-3';
 
             const label = document.createElement('div');
             label.className = 'd-flex justify-content-between mb-1';
             label.innerHTML = `
-                <span><strong>Ch ${index}:</strong> ${name}</span>
-                <span id="meter-value-${index}">0%</span>
+                <span><strong>Output ${outputIdx + 1}:</strong> ${name} (Ch ${tactileIndex})</span>
+                <span id="meter-value-${outputIdx}">0%</span>
             `;
 
             const meterContainer = document.createElement('div');
@@ -51,7 +94,7 @@ class Visualization {
 
             const meterFill = document.createElement('div');
             meterFill.className = 'volume-meter-fill';
-            meterFill.id = `meter-fill-${index}`;
+            meterFill.id = `meter-fill-${outputIdx}`;
             meterFill.style.width = '0%';
 
             meterContainer.appendChild(meterFill);
@@ -59,7 +102,7 @@ class Visualization {
             const testBtn = document.createElement('button');
             testBtn.className = 'btn btn-sm btn-outline-primary channel-test-btn';
             testBtn.textContent = 'Test';
-            testBtn.onclick = () => this.testChannel(index);
+            testBtn.onclick = () => this.testChannelByOutput(outputIdx, tactileIndex);
 
             meterDiv.appendChild(label);
             meterDiv.appendChild(meterContainer);
@@ -69,9 +112,35 @@ class Visualization {
 
             this.volumeMeters.push({
                 fill: meterFill,
-                value: label.querySelector(`#meter-value-${index}`)
+                value: label.querySelector(`#meter-value-${outputIdx}`),
+                tactileIndex: tactileIndex
             });
-        });
+        }
+    }
+
+    /**
+     * Test a channel by output index
+     */
+    testChannelByOutput(outputIdx, tactileIndex) {
+        console.log(`Testing output ${outputIdx + 1} (phoneme: ${this.channelNames[tactileIndex]})`);
+
+        // Create test data
+        const testData = new Float32Array(10).fill(0);
+        testData[tactileIndex] = 1.0;
+
+        this.updateVolumeMeters(testData);
+
+        // Also test haptic output if available
+        if (window.app && window.app.isHapticReady && window.app.hapticOutput) {
+            // Trigger haptic test on this specific tactile channel
+            window.app.hapticOutput.testChannel(tactileIndex, 0.5);
+        }
+
+        // Reset after 500ms
+        setTimeout(() => {
+            const resetData = new Float32Array(10).fill(0);
+            this.updateVolumeMeters(resetData);
+        }, 500);
     }
 
     /**
@@ -93,15 +162,87 @@ class Visualization {
     }
 
     /**
+     * Update volume meter labels based on channel mapping
+     */
+    updateMeterLabels(mapping) {
+        // Update the info box at the top
+        const infoElement = document.getElementById('channel-mapping-text');
+        if (infoElement) {
+            if (mapping) {
+                // Show custom mapping: O1=Baseband, O2=AE...
+                const channelNames = this.channelNames;
+                const mappingText = mapping.map((tactileIndex, outputIdx) => {
+                    if (tactileIndex !== null && tactileIndex !== undefined) {
+                        return `O${outputIdx + 1}=${channelNames[tactileIndex]}`;
+                    }
+                    return null;
+                })
+                    .filter(x => x !== null)
+                    .join(', ');
+
+                if (mappingText) {
+                    infoElement.textContent = mappingText;
+                }
+            } else {
+                // Show default mapping: 0=Baseband, 1=AA...
+                const defaultText = this.channelNames.map((name, idx) =>
+                    `${idx}=${name}`
+                ).join(', ');
+                infoElement.textContent = defaultText;
+            }
+        }
+
+        // Update individual meter labels
+        const channelNames = this.channelNames;
+        this.channelNames.forEach((name, tactileIndex) => {
+            // Find which output(s) this tactile channel is mapped to
+            const outputs = [];
+            if (mapping && mapping.length > 0) {
+                mapping.forEach((mappedTactile, outputIdx) => {
+                    if (mappedTactile === tactileIndex) {
+                        outputs.push(outputIdx + 1);
+                    }
+                });
+            }
+
+            const labelElements = document.querySelectorAll(`#meter-value-${tactileIndex}`);
+            labelElements.forEach(element => {
+                if (outputs.length > 0) {
+                    // Show output(s) this channel maps to
+                    const parent = element.closest('.d-flex');
+                    if (parent) {
+                        const nameSpan = parent.querySelector('span:first-child');
+                        if (nameSpan) {
+                            nameSpan.innerHTML = `<strong>Ch ${tactileIndex}:</strong> ${name} → Output ${outputs.join(', ')}`;
+                        }
+                    }
+                } else {
+                    // Not mapped to any output
+                    const parent = element.closest('.d-flex');
+                    if (parent) {
+                        const nameSpan = parent.querySelector('span:first-child');
+                        if (nameSpan) {
+                            nameSpan.innerHTML = `<strong>Ch ${tactileIndex}:</strong> ${name} → Not mapped`;
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    /**
      * Update volume meters
+     * volumeData is indexed by tactile channel, but meters are indexed by output
      */
     updateVolumeMeters(volumeData) {
         if (!volumeData || volumeData.length === 0) return;
 
-        volumeData.forEach((value, index) => {
-            if (index < this.volumeMeters.length) {
+        // Update each meter (indexed by output)
+        this.volumeMeters.forEach((meter, outputIndex) => {
+            const tactileIndex = meter.tactileIndex;
+            if (tactileIndex !== undefined && tactileIndex >= 0 && tactileIndex < volumeData.length) {
+                const value = volumeData[tactileIndex];
                 const percentage = Math.min(Math.max(value * 100, 0), 100);
-                const meter = this.volumeMeters[index];
 
                 meter.fill.style.width = `${percentage}%`;
                 meter.value.textContent = `${percentage.toFixed(1)}%`;
@@ -141,20 +282,26 @@ class Visualization {
     animateWaveform() {
         if (!this.waveformCtx) return;
 
-        const ctx = this.waveformCtx;
-        const canvas = this.waveformCanvas;
-
-        // Clear canvas
-        ctx.fillStyle = '#1f2937';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        if (this.waveformData.length < 2) {
-            requestAnimationFrame(() => this.animateWaveform());
+        // Only animate if enabled
+        if (!this.waveformEnabled) {
+            this.animationFrame = null;
             return;
         }
 
-        // Draw grid
-        ctx.strokeStyle = '#374151';
+        const ctx = this.waveformCtx;
+        const canvas = this.waveformCanvas;
+
+        // Clear canvas (light mode background)
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (this.waveformData.length < 2) {
+            this.animationFrame = requestAnimationFrame(() => this.animateWaveform());
+            return;
+        }
+
+        // Draw grid (light mode grid color)
+        ctx.strokeStyle = '#e5e7eb';
         ctx.lineWidth = 1;
 
         // Horizontal lines
@@ -166,8 +313,8 @@ class Visualization {
             ctx.stroke();
         }
 
-        // Draw waveform
-        ctx.strokeStyle = '#6366f1';
+        // Draw waveform (blue for light mode visibility)
+        ctx.strokeStyle = '#3b82f6';
         ctx.lineWidth = 2;
         ctx.beginPath();
 
@@ -188,14 +335,14 @@ class Visualization {
 
         ctx.stroke();
 
-        // Draw labels
-        ctx.fillStyle = '#9ca3af';
+        // Draw labels (dark text for light mode)
+        ctx.fillStyle = '#6b7280';
         ctx.font = '12px monospace';
         ctx.fillText('1.0', 5, 15);
         ctx.fillText('0.0', 5, midY + 5);
         ctx.fillText('-1.0', 5, canvas.height - 5);
 
-        requestAnimationFrame(() => this.animateWaveform());
+        this.animationFrame = requestAnimationFrame(() => this.animateWaveform());
     }
 
     /**
@@ -229,6 +376,34 @@ class Visualization {
      */
     clearWaveform() {
         this.waveformData = [];
+    }
+
+    /**
+     * Enable waveform visualization
+     */
+    enableWaveform() {
+        this.waveformEnabled = true;
+        if (!this.animationFrame) {
+            this.animateWaveform();
+        }
+        console.log('Waveform visualization enabled');
+    }
+
+    /**
+     * Disable waveform visualization
+     */
+    disableWaveform() {
+        this.waveformEnabled = false;
+        if (this.animationFrame) {
+            cancelAnimationFrame(this.animationFrame);
+            this.animationFrame = null;
+        }
+        // Clear the canvas (light mode)
+        if (this.waveformCtx && this.waveformCanvas) {
+            this.waveformCtx.fillStyle = '#ffffff';
+            this.waveformCtx.fillRect(0, 0, this.waveformCanvas.width, this.waveformCanvas.height);
+        }
+        console.log('Waveform visualization disabled');
     }
 }
 

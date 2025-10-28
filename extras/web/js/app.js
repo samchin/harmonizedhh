@@ -84,7 +84,9 @@ class App {
      */
     async checkHapticDevice() {
         try {
+            console.log('Checking haptic devices...');
             const result = await HapticOutput.getAllOutputDevices();
+            console.log('Got devices result:', result);
 
             if (!result.success) {
                 this.elements.outputDeviceSelect.innerHTML = '<option value="">Error loading devices</option>';
@@ -173,11 +175,29 @@ class App {
             this.elements.hapticDeviceStatus.textContent = `✓ USB device selected`;
             this.elements.hapticDeviceStatus.className = 'text-success small';
         } else {
-            this.elements.hapticDeviceStatus.textContent = `Device selected (may not be 8-channel)`;
+            this.elements.hapticDeviceStatus.textContent = `Device selected (may not be multi-channel)`;
             this.elements.hapticDeviceStatus.className = 'text-warning small';
         }
 
         console.log(`Output device changed to: ${selectedLabel.replace('🎵 ', '')}`);
+    }
+
+    /**
+     * Handle channel mode selection change
+     */
+    handleChannelModeChange() {
+        const selectedMode = this.elements.channelMode6.checked ? '6' : '8';
+        console.log(`Channel mode changed to: ${selectedMode} channels`);
+
+        // Update haptic output configuration
+        if (this.hapticOutput) {
+            this.hapticOutput.setChannelMode(selectedMode);
+        }
+
+        // Update status if already running
+        if (this.isHapticReady) {
+            this.elements.hapticDeviceChannels.textContent = selectedMode;
+        }
     }
 
     /**
@@ -207,6 +227,8 @@ class App {
 
             // Haptic device info
             outputDeviceSelect: document.getElementById('output-device-select'),
+            channelMode6: document.getElementById('channel-mode-6'),
+            channelMode8: document.getElementById('channel-mode-8'),
             hapticDeviceStatus: document.getElementById('haptic-device-status'),
             hapticDeviceDetails: document.getElementById('haptic-device-details'),
             hapticDeviceChannels: document.getElementById('haptic-device-channels'),
@@ -258,7 +280,13 @@ class App {
             exportResultsBtn: document.getElementById('export-results-btn'),
 
             // Console
-            consoleOutput: document.getElementById('console-output')
+            consoleOutput: document.getElementById('console-output'),
+
+            // Channel mapping
+            showMappingBtn: document.getElementById('show-mapping-btn'),
+            channelMappingModal: document.getElementById('channel-mapping-modal'),
+            channelMappingRows: document.getElementById('channel-mapping-rows'),
+            saveMappingBtn: document.getElementById('save-mapping-btn')
         };
     }
 
@@ -275,6 +303,10 @@ class App {
         // Output device selection
         this.elements.outputDeviceSelect.onchange = () => this.handleOutputDeviceChange();
 
+        // Channel mode selection
+        this.elements.channelMode6.onchange = () => this.handleChannelModeChange();
+        this.elements.channelMode8.onchange = () => this.handleChannelModeChange();
+
         // Reset button
         this.elements.resetBtn.onclick = () => this.resetProcessor();
 
@@ -282,14 +314,28 @@ class App {
         this.elements.micStartBtn.onclick = () => this.startMicrophone();
         this.elements.micStopBtn.onclick = () => this.stopMicrophone();
 
+        // Channel mapping
+        this.elements.showMappingBtn.onclick = () => this.showChannelMapping();
+        this.elements.saveMappingBtn.onclick = () => this.saveChannelMapping();
+
         // Clear console button
         this.elements.clearConsoleBtn.onclick = () => this.clearConsole();
 
         // Test audio
+        let testAudioInitialized = false;
         this.elements.testAudio.onplay = () => {
-            if (this.isProcessorReady) {
+            if (this.isProcessorReady && !testAudioInitialized) {
+                testAudioInitialized = true;
                 this.audioEngine.processTestAudio(this.elements.testAudio);
             }
+        };
+
+        // Reset on pause/end
+        this.elements.testAudio.onended = () => {
+            testAudioInitialized = false;
+        };
+        this.elements.testAudio.onpause = () => {
+            testAudioInitialized = false;
         };
 
         // Video upload
@@ -341,6 +387,9 @@ class App {
             this.advancedVisualization.init();
             this.advancedVisualization.startAnimation();
 
+            // Initialize motor test
+            this.motorTest = new MotorTest(this);
+
             this.updateStatus('ready', 'Processor Ready');
             console.log('Processor initialized successfully');
 
@@ -366,10 +415,16 @@ class App {
         }
 
         try {
-            console.log('Initializing haptic output...');
+            // Get selected channel mode
+            const channelMode = this.elements.channelMode6.checked ? '6' : '8';
+            console.log(`Initializing haptic output: ${channelMode} channels`);
+
             this.elements.initHapticBtn.disabled = true;
             this.elements.hapticDeviceStatus.textContent = 'Initializing...';
             this.elements.hapticDeviceStatus.className = 'text-warning small';
+
+            // Set channel mode before initialization
+            this.hapticOutput.setChannelMode(channelMode);
 
             // Initialize haptic output with selected device
             await this.hapticOutput.initialize(selectedDeviceId);
@@ -379,14 +434,20 @@ class App {
 
             // Update UI
             const selectedLabel = this.elements.outputDeviceSelect.options[this.elements.outputDeviceSelect.selectedIndex].text.replace('🎵 ', '');
-            this.elements.hapticDeviceChannels.textContent = this.hapticOutput.channels;
+            const numChannels = this.hapticOutput.channels;
+            this.elements.hapticDeviceChannels.textContent = numChannels;
             this.elements.hapticCarrierFreq.textContent = this.hapticOutput.carrierFreq;
             this.elements.hapticDeviceDetails.style.display = 'block';
-            this.elements.hapticDeviceStatus.textContent = `✓ Haptic output running: ${selectedLabel}`;
+            this.elements.hapticDeviceStatus.textContent = `✓ Haptic output running: ${selectedLabel} (${numChannels} channels)`;
             this.elements.hapticDeviceStatus.className = 'text-success small';
 
             this.isHapticReady = true;
             console.log('Haptic output initialized successfully');
+
+            // Update volume meters to show current mapping
+            const currentMapping = this.hapticOutput.channelMapping;
+            this.visualization.updateMeterLabels(currentMapping);
+            this.visualization.createVolumeMetersFromMapping(currentMapping);
 
         } catch (error) {
             console.error('Failed to initialize haptic output:', error);
@@ -481,11 +542,16 @@ class App {
      * Handle processed audio data
      */
     handleAudioData(data) {
+        // Log first callback
+        if (!this._handleAudioCount) {
+            this._handleAudioCount = 0;
+            console.log('🔄 handleAudioData callback triggered');
+            console.log(`  Is haptic ready: ${this.isHapticReady}`);
+        }
+        this._handleAudioCount++;
+
         // Update basic volume meters
         this.visualization.updateVolumeMeters(data.volumeMeters);
-
-        // Update waveform
-        this.visualization.addWaveformData(data.input);
 
         // Send to haptic output device if ready
         if (this.isHapticReady && this.hapticOutput) {
@@ -500,9 +566,49 @@ class App {
             // Update tactile plot
             this.advancedVisualization.updateTactile(data.volumeMeters);
 
-            // TODO: Get enveloper and frontend outputs from WASM
-            // this.advancedVisualization.updateEnveloper(enveloperOutput);
-            // this.advancedVisualization.updateSpectrogram(frontendOutput);
+            // Get enveloper data from WASM
+            try {
+                const enveloperOutputPtr = this.wasmLoader.functions.TactileGetEnveloperOutput();
+                const numFrames = this.wasmLoader.functions.TactileGetNumOutputFrames();
+
+                if (enveloperOutputPtr && numFrames > 0) {
+                    // Read enveloper output (4 channels, interleaved)
+                    const enveloperData = new Float32Array(
+                        this.wasmLoader.module.HEAPF32.buffer,
+                        enveloperOutputPtr,
+                        numFrames * 4
+                    );
+
+                    // Extract latest frame values for visualization
+                    const latestFrame = enveloperData.slice(-4);
+                    console.log('DEBUG: Enveloper latest frame:', Array.from(latestFrame));
+
+                    this.advancedVisualization.updateEnveloper(latestFrame);
+                }
+            } catch (error) {
+                console.error('Error getting enveloper data:', error);
+            }
+
+            // Get frontend spectrogram data from WASM
+            try {
+                const frontendOutputPtr = this.wasmLoader.functions.TactileGetFrontendOutput();
+                const numChannels = this.wasmLoader.functions.TactileGetFrontendNumChannels();
+
+                if (frontendOutputPtr && numChannels > 0) {
+                    // Read frontend output (single frame, all channels)
+                    const frontendData = new Float32Array(
+                        this.wasmLoader.module.HEAPF32.buffer,
+                        frontendOutputPtr,
+                        numChannels
+                    );
+
+                    console.log('DEBUG: Frontend latest frame:', Array.from(frontendData).slice(0, 5));
+
+                    this.advancedVisualization.updateSpectrogram(Array.from(frontendData));
+                }
+            } catch (error) {
+                console.error('Error getting frontend data:', error);
+            }
         }
     }
 
@@ -922,6 +1028,116 @@ class App {
     clearConsole() {
         this.elements.consoleOutput.textContent = 'Console cleared.\n';
     }
+
+    /**
+     * Show channel mapping modal
+     */
+    showChannelMapping() {
+        const container = this.elements.channelMappingRows;
+        container.innerHTML = '';
+
+        const channelNames = this.visualization.channelNames;
+
+        // Get the current channel mode from the UI
+        const selectedMode = this.elements.channelMode6.checked ? 6 :
+            this.elements.channelMode8.checked ? 8 : 6;
+        const numOutputs = selectedMode;
+
+        // Get current mapping (reverse lookup)
+        const reverseMapping = {};
+        if (this.hapticOutput && this.hapticOutput.channelMapping) {
+            this.hapticOutput.channelMapping.forEach((tactileIndex, outputIndex) => {
+                if (tactileIndex !== null && tactileIndex !== undefined) {
+                    reverseMapping[outputIndex] = tactileIndex;
+                }
+            });
+        }
+
+        // Create a row for each OUTPUT channel (fixed outputs, select phonemes)
+        for (let outputIdx = 0; outputIdx < numOutputs; outputIdx++) {
+            const row = document.createElement('div');
+            row.className = 'col-md-6 mb-2';
+
+            const currentTactile = reverseMapping[outputIdx] ?? null;
+
+            row.innerHTML = `
+                <div class="input-group input-group-sm">
+                    <label class="input-group-text" style="min-width: 100px;">Output ${outputIdx + 1}:</label>
+                    <select class="form-select" id="map-output-${outputIdx}">
+                        <option value="none">None</option>
+                        ${channelNames.map((name, tactileIdx) =>
+                `<option value="${tactileIdx}" ${currentTactile === tactileIdx ? 'selected' : ''}>${name}</option>`
+            ).join('')}
+                    </select>
+                </div>
+            `;
+
+            container.appendChild(row);
+        }
+
+        // Show modal
+        const modal = new bootstrap.Modal(this.elements.channelMappingModal);
+        modal.show();
+    }
+
+    /**
+     * Save channel mapping
+     */
+    saveChannelMapping() {
+        if (!this.hapticOutput) {
+            alert('Please initialize haptic output first');
+            return;
+        }
+
+        const numOutputs = this.hapticOutput.channels;
+        const newMapping = new Array(10).fill(null); // Initialize with null
+        let mappingChanged = false;
+
+        // Read mapping from OUTPUT perspective (each output selects a phoneme)
+        for (let outputIdx = 0; outputIdx < numOutputs; outputIdx++) {
+            const select = document.getElementById(`map-output-${outputIdx}`);
+            if (select) {
+                const value = select.value;
+                if (value !== 'none') {
+                    const tactileIndex = parseInt(value);
+                    newMapping[outputIdx] = tactileIndex;
+                    if (this.hapticOutput.channelMapping[outputIdx] !== tactileIndex) {
+                        mappingChanged = true;
+                    }
+                } else {
+                    // Set to null if "None" selected
+                    newMapping[outputIdx] = null;
+                    if (this.hapticOutput.channelMapping[outputIdx] !== null &&
+                        this.hapticOutput.channelMapping[outputIdx] !== undefined) {
+                        mappingChanged = true;
+                    }
+                }
+            }
+        }
+
+        if (mappingChanged) {
+            this.hapticOutput.setCustomChannelMapping(newMapping);
+            console.log('Channel mapping updated (Output → Phoneme):');
+            const channelNames = this.visualization.channelNames;
+            newMapping.forEach((tactileIndex, outputIdx) => {
+                if (tactileIndex !== null && tactileIndex !== undefined) {
+                    console.log(`  Output ${outputIdx + 1} → ${channelNames[tactileIndex]}`);
+                }
+            });
+
+            // Update volume meter labels to show the mapping
+            this.visualization.updateMeterLabels(newMapping);
+            // Recreate volume meters based on mapping
+            this.visualization.createVolumeMetersFromMapping(newMapping);
+        } else {
+            // Reset to default if no mapping change
+            this.visualization.updateMeterLabels(null);
+        }
+
+        // Close modal
+        const modal = bootstrap.Modal.getInstance(this.elements.channelMappingModal);
+        modal.hide();
+    }
 }
 
 // Initialize app when DOM is ready
@@ -931,5 +1147,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Make app globally accessible for debugging
     window.app = app;
+
+    // Add helper for testing channels
+    window.testAllChannels = async () => {
+        if (app.hapticOutput && app.isHapticReady) {
+            await app.hapticOutput.testAllChannels();
+        } else {
+            console.error('Haptic output not ready');
+        }
+    };
 });
 

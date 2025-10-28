@@ -221,3 +221,4 @@ class WASMLoader {
 // Export global instance
 window.wasmLoader = new WASMLoader();
 
+

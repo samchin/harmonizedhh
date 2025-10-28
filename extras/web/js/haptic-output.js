@@ -13,7 +13,7 @@ class HapticOutput {
 
         // Audio parameters
         this.sampleRate = 48000;  // Use 48kHz for better hardware compatibility
-        this.channels = 8;
+        this.channels = 6;  // Default to 6 channels
         this.carrierFreq = 170.0;  // LRA resonant frequency
 
         // 170Hz carrier generation
@@ -24,8 +24,8 @@ class HapticOutput {
         this.currentAmplitudes = new Float32Array(10);
 
         // Channel mapping: maps 8 output channels to 10 tactile channels
-        // From mac_tactile_demo.py: [0, 6, 7, 2, 9, 4, 5, 8]
-        this.channelMapping = [
+        // From mac_tactile_demo.py 8-channel: [0, 6, 7, 2, 9, 4, 5, 8]
+        this.channelMapping8 = [
             0,  // Output 0 -> Baseband
             6,  // Output 1 -> AE vowel
             7,  // Output 2 -> UH vowel
@@ -36,8 +36,24 @@ class HapticOutput {
             8   // Output 7 -> SH fricative
         ];
 
-        // Output gains (can adjust per channel)
-        this.outputGains = new Float32Array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]);
+        // 6-channel mapping (uses first 6 channels from 8-channel mapping)
+        this.channelMapping6 = [
+            0,  // Output 0 -> Baseband
+            6,  // Output 1 -> AE vowel
+            7,  // Output 2 -> UH vowel
+            2,  // Output 3 -> UW vowel
+            9,  // Output 4 -> Fricative
+            4   // Output 5 -> IY vowel
+        ];
+
+        // Current active mapping (updates with setChannelMode)
+        this.channelMapping = this.channelMapping6;
+
+        // Custom mapping (set by user)
+        this.customMapping = null;
+
+        // Output gains (can adjust per channel, initialize with max 8 channels)
+        this.outputGains = new Float32Array(8).fill(1.0);
 
         // AudioWorklet or ScriptProcessor
         this.processorNode = null;
@@ -52,10 +68,69 @@ class HapticOutput {
     }
 
     /**
+     * Set the channel mode (6 or 8 channels)
+     */
+    setChannelMode(mode) {
+        const numChannels = parseInt(mode);
+        if (numChannels !== 6 && numChannels !== 8) {
+            console.error(`Invalid channel mode: ${mode}`);
+            return;
+        }
+
+        if (this.channels !== numChannels) {
+            console.log(`Channel mode changed: ${this.channels} → ${numChannels}`);
+            this.channels = numChannels;
+
+            // Update channel mapping
+            if (numChannels === 6) {
+                this.channelMapping = this.channelMapping6;
+            } else if (numChannels === 8) {
+                this.channelMapping = this.channelMapping8;
+            }
+
+            // If running, we need to restart
+            if (this.isRunning) {
+                console.warn('Channel mode changed while running. Stop and restart output.');
+            }
+        }
+    }
+
+    /**
+     * Set custom channel mapping
+     * @param {Array} mapping - Array of output indices (0-7) for each tactile channel, or null to disable
+     */
+    setCustomChannelMapping(mapping) {
+        if (!mapping || mapping.length !== 10) {
+            console.error('Invalid channel mapping:', mapping);
+            return;
+        }
+
+        // Create a new mapping array
+        this.customMapping = [...mapping];
+        this.channelMapping = mapping;
+
+        console.log('Custom channel mapping set:', this.customMapping);
+
+        // Log the mapping for clarity
+        const channelNames = ['Baseband', 'AA', 'UW', 'IH', 'IY', 'EH', 'AE', 'UH', 'SH Fric', 'Fricative'];
+        mapping.forEach((outputIndex, tactileIndex) => {
+            if (outputIndex !== null && outputIndex !== undefined) {
+                console.log(`  ${channelNames[tactileIndex]} → Output ${outputIndex + 1}`);
+            }
+        });
+    }
+
+    /**
      * Initialize audio context and setup output device
      */
     async initialize(deviceId = null) {
         console.log('Initializing haptic audio output...');
+
+        // If already running, stop and cleanup first
+        if (this.isRunning) {
+            console.log('Haptic output already running, stopping first...');
+            this.stop();
+        }
 
         // Use provided device ID or previously selected one
         if (deviceId) {
@@ -117,11 +192,34 @@ class HapticOutput {
         // Using ScriptProcessor for now (deprecated but widely supported)
         // TODO: Migrate to AudioWorklet for better performance
         const bufferSize = 512;
-        this.processorNode = this.audioContext.createScriptProcessor(
-            bufferSize,
-            0,  // No input
-            this.channels  // 8-channel output
-        );
+
+        // Get maximum channels supported by the audio context
+        const maxChannels = this.audioContext.destination.maxChannelCount || 8;
+        const actualOutputChannels = Math.min(this.channels, maxChannels);
+
+        console.log(`Creating ScriptProcessor: ${actualOutputChannels} channels (requested ${this.channels}, max ${maxChannels})`);
+        console.log(`Audio context destination:`, this.audioContext.destination);
+        console.log(`destination.maxChannelCount:`, this.audioContext.destination.maxChannelCount);
+
+        try {
+            this.processorNode = this.audioContext.createScriptProcessor(
+                bufferSize,
+                0,  // No input
+                actualOutputChannels  // Actual channel count
+            );
+            console.log(`ScriptProcessor created successfully`);
+        } catch (error) {
+            console.error(`Failed to create ScriptProcessor with ${actualOutputChannels} channels:`, error);
+            console.log('Falling back to 2 channels');
+
+            // Fallback to 2 channels if requested channel count fails
+            this.processorNode = this.audioContext.createScriptProcessor(
+                bufferSize,
+                0,
+                2  // Fallback to 2 channels
+            );
+            console.warn(`Created ScriptProcessor with 2 channels as fallback`);
+        }
 
         // Audio processing callback
         this.processorNode.onaudioprocess = (event) => {
@@ -129,11 +227,15 @@ class HapticOutput {
         };
 
         // Connect to destination
+        // Note: setSinkId should have routed this to the selected audio device
         this.processorNode.connect(this.audioContext.destination);
 
         this.isRunning = true;
-        console.log(`Haptic output started: ${this.sampleRate}Hz, ${this.channels} channels`);
+        const actualChannels = this.processorNode.numberOfOutputs || this.channels;
+        console.log(`Haptic output started: ${this.sampleRate}Hz, ${actualChannels} channels (configured for ${this.channels})`);
         console.log(`Carrier frequency: ${this.carrierFreq}Hz`);
+        console.log(`Routing to device: ${this.deviceId}`);
+        console.log(`maxChannelCount: ${this.audioContext.destination.maxChannelCount}`);
     }
 
     /**
@@ -164,6 +266,12 @@ class HapticOutput {
     processAudio(event) {
         const outputBuffer = event.outputBuffer;
         const numFrames = outputBuffer.length;
+        const actualChannels = outputBuffer.numberOfChannels;
+
+        // Debug: Log channel count (only once every 1000 frames to avoid spam)
+        if (Math.random() < 0.001) {
+            console.log(`Processing audio: outputBuffer.numberOfChannels=${actualChannels}, requested ${this.channels}`);
+        }
 
         // Generate 170Hz carrier for each sample
         for (let sample = 0; sample < numFrames; sample++) {
@@ -177,17 +285,38 @@ class HapticOutput {
             }
 
             // Apply carrier to each output channel based on tactile amplitudes
-            for (let ch = 0; ch < this.channels; ch++) {
+            for (let ch = 0; ch < actualChannels; ch++) {
+                // Check bounds
+                if (ch >= this.channelMapping.length) {
+                    continue;
+                }
+
                 const sourceChannel = this.channelMapping[ch];
+
+                // If mapping is null/undefined, output silence
+                if (sourceChannel === null || sourceChannel === undefined) {
+                    try {
+                        const channelData = outputBuffer.getChannelData(ch);
+                        channelData[sample] = 0.0;
+                    } catch (e) {
+                        console.error(`Error accessing channel ${ch}:`, e);
+                    }
+                    continue;
+                }
+
                 const amplitude = this.currentAmplitudes[sourceChannel] || 0.0;
-                const gain = this.outputGains[ch];
+                const gain = this.outputGains[ch] || 1.0;
 
                 // Modulate carrier with tactile amplitude
                 const outputSample = carrier * amplitude * gain;
 
                 // Write to output buffer
-                const channelData = outputBuffer.getChannelData(ch);
-                channelData[sample] = outputSample;
+                try {
+                    const channelData = outputBuffer.getChannelData(ch);
+                    channelData[sample] = outputSample;
+                } catch (e) {
+                    console.error(`Error writing to channel ${ch}:`, e);
+                }
             }
         }
     }
@@ -234,6 +363,43 @@ class HapticOutput {
             this.updateTactileData(new Float32Array(10));
             console.log(`Channel ${channelIndex} test complete`);
         }, duration * 1000);
+    }
+
+    /**
+     * Test all output channels sequentially
+     */
+    async testAllChannels() {
+        if (!this.isRunning) {
+            console.warn('Haptic output not running');
+            return;
+        }
+
+        console.log('Starting sequential test of all output channels...');
+        console.log(`Current mapping:`, this.channelMapping);
+        console.log(`Number of output channels:`, this.channels);
+
+        // Test each output channel
+        for (let outputChannel = 0; outputChannel < this.channels; outputChannel++) {
+            const tactileChannel = this.channelMapping[outputChannel];
+            const testData = new Float32Array(10);
+
+            if (tactileChannel !== null && tactileChannel !== undefined) {
+                testData[tactileChannel] = 1.0;
+                console.log(`Testing Output ${outputChannel + 1} (tactile channel ${tactileChannel})`);
+            } else {
+                console.log(`Output ${outputChannel + 1} is not mapped`);
+                continue;
+            }
+
+            this.updateTactileData(testData);
+
+            // Wait before moving to next channel
+            await new Promise(resolve => setTimeout(resolve, 800));
+        }
+
+        // Clear all channels
+        this.updateTactileData(new Float32Array(10));
+        console.log('Sequential test complete');
     }
 
     /**
