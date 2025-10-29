@@ -201,12 +201,12 @@ class HapticOutput {
                     console.log(`Setting destination channelCount to ${requestedChannels}`);
                     this.audioContext.destination.channelCount = requestedChannels;
 
-                    console.log('✅ Destination configured:');
+                    console.log('Destination configured:');
                     console.log('  channelCountMode:', this.audioContext.destination.channelCountMode);
                     console.log('  channelCount:', this.audioContext.destination.channelCount);
                     console.log('  maxChannelCount:', this.audioContext.destination.maxChannelCount);
                 } catch (e) {
-                    console.error('❌ Failed to set destination channel count:', e);
+                    console.error('Failed to set destination channel count:', e);
                 }
 
                 // Check if we can query more info about the sink
@@ -319,7 +319,7 @@ class HapticOutput {
 
         this.isRunning = true;
 
-        console.log(`✅ Haptic output started: ${this.sampleRate}Hz, ${this.channels} channels`);
+        console.log(`Haptic output started: ${this.sampleRate}Hz, ${this.channels} channels`);
         console.log(`Carrier frequency: ${this.carrierFreq}Hz`);
         console.log(`Routing to device: ${this.deviceId}`);
         console.log(`Channel mapping:`, this.channelMapping);

@@ -286,7 +286,30 @@ class App {
             showMappingBtn: document.getElementById('show-mapping-btn'),
             channelMappingModal: document.getElementById('channel-mapping-modal'),
             channelMappingRows: document.getElementById('channel-mapping-rows'),
-            saveMappingBtn: document.getElementById('save-mapping-btn')
+            saveMappingBtn: document.getElementById('save-mapping-btn'),
+
+            // Performance toggles
+            toggleSpectrogram: document.getElementById('toggle-spectrogram'),
+            toggleVowelSpace: document.getElementById('toggle-vowel-space'),
+            toggleEnveloper: document.getElementById('toggle-enveloper'),
+            toggleTactileHistory: document.getElementById('toggle-tactile-history'),
+            disableAllVizBtn: document.getElementById('disable-all-viz-btn'),
+            enableAllVizBtn: document.getElementById('enable-all-viz-btn')
+        };
+
+        // Visualization enable flags
+        this.visualizationEnabled = {
+            spectrogram: true,
+            vowelSpace: true,
+            enveloper: true,
+            tactileHistory: true
+        };
+
+        // Performance optimization: throttle visualization updates
+        this.visualizationThrottle = {
+            volumeMeters: 0,
+            lastVolumeMeterUpdate: 0,
+            volumeMeterInterval: 50 // Update every 50ms (20 FPS)
         };
     }
 
@@ -338,6 +361,48 @@ class App {
         this.elements.testAudio.onpause = () => {
             testAudioInitialized = false;
             this.visualization.resetVolumeMeters();
+        };
+
+        // Performance toggles
+        this.elements.toggleSpectrogram.onchange = (e) => {
+            this.visualizationEnabled.spectrogram = e.target.checked;
+            console.log(`Spectrogram visualization: ${e.target.checked ? 'enabled' : 'disabled'}`);
+        };
+        this.elements.toggleVowelSpace.onchange = (e) => {
+            this.visualizationEnabled.vowelSpace = e.target.checked;
+            console.log(`Vowel space visualization: ${e.target.checked ? 'enabled' : 'disabled'}`);
+        };
+        this.elements.toggleEnveloper.onchange = (e) => {
+            this.visualizationEnabled.enveloper = e.target.checked;
+            console.log(`Enveloper visualization: ${e.target.checked ? 'enabled' : 'disabled'}`);
+        };
+        this.elements.toggleTactileHistory.onchange = (e) => {
+            this.visualizationEnabled.tactileHistory = e.target.checked;
+            console.log(`Tactile history visualization: ${e.target.checked ? 'enabled' : 'disabled'}`);
+        };
+
+        // Quick disable/enable all visualizations
+        this.elements.disableAllVizBtn.onclick = () => {
+            this.elements.toggleSpectrogram.checked = false;
+            this.elements.toggleVowelSpace.checked = false;
+            this.elements.toggleEnveloper.checked = false;
+            this.elements.toggleTactileHistory.checked = false;
+            this.visualizationEnabled.spectrogram = false;
+            this.visualizationEnabled.vowelSpace = false;
+            this.visualizationEnabled.enveloper = false;
+            this.visualizationEnabled.tactileHistory = false;
+            console.log('All visualizations disabled for maximum performance');
+        };
+        this.elements.enableAllVizBtn.onclick = () => {
+            this.elements.toggleSpectrogram.checked = true;
+            this.elements.toggleVowelSpace.checked = true;
+            this.elements.toggleEnveloper.checked = true;
+            this.elements.toggleTactileHistory.checked = true;
+            this.visualizationEnabled.spectrogram = true;
+            this.visualizationEnabled.vowelSpace = true;
+            this.visualizationEnabled.enveloper = true;
+            this.visualizationEnabled.tactileHistory = true;
+            console.log('All visualizations enabled');
         };
 
         // Video upload
@@ -547,72 +612,92 @@ class App {
      * Handle processed audio data
      */
     handleAudioData(data) {
-        // Log first callback
+        // Log first callback only (avoid console spam)
         if (!this._handleAudioCount) {
             this._handleAudioCount = 0;
-            console.log('🔄 handleAudioData callback triggered');
+            console.log('handleAudioData callback triggered');
             console.log(`  Is haptic ready: ${this.isHapticReady}`);
         }
         this._handleAudioCount++;
 
-        // Update basic volume meters
-        this.visualization.updateVolumeMeters(data.volumeMeters);
+        // Performance: Skip processing if no data
+        if (!data || !data.volumeMeters) return;
+
+        // Update basic volume meters (throttled for performance)
+        const now = Date.now();
+        if (now - this.visualizationThrottle.lastVolumeMeterUpdate > this.visualizationThrottle.volumeMeterInterval) {
+            this.visualization.updateVolumeMeters(data.volumeMeters);
+            this.visualizationThrottle.lastVolumeMeterUpdate = now;
+        }
 
         // Send to haptic output device if ready
         if (this.isHapticReady && this.hapticOutput) {
-            this.hapticOutput.updateTactileData(data.volumeMeters);
+            // Get the actual tactile output (processed signal), not just volume meters
+            const tactileOutput = this.wasmLoader.getTactileOutput();
+            const numFrames = this.wasmLoader.functions.TactileGetNumOutputFrames();
+            const numTactors = this.wasmLoader.functions.TactileGetNumTactors();
+
+            if (tactileOutput && numFrames > 0) {
+                // Get the latest frame (last numTactors values)
+                const latestFrame = tactileOutput.slice(-numTactors);
+                this.hapticOutput.updateTactileData(latestFrame);
+            }
         }
 
-        // Update advanced visualizations if available
+        // Update advanced visualizations if available (check performance toggles)
         if (this.advancedVisualization) {
-            // Update vowel space
-            this.advancedVisualization.updateVowelSpace(data.vowelCoord);
-
-            // Update tactile plot
-            this.advancedVisualization.updateTactile(data.volumeMeters);
-
-            // Get enveloper data from WASM
-            try {
-                const enveloperOutputPtr = this.wasmLoader.functions.TactileGetEnveloperOutput();
-                const numFrames = this.wasmLoader.functions.TactileGetNumOutputFrames();
-
-                if (enveloperOutputPtr && numFrames > 0) {
-                    // Read enveloper output (4 channels, interleaved)
-                    const enveloperData = new Float32Array(
-                        this.wasmLoader.module.HEAPF32.buffer,
-                        enveloperOutputPtr,
-                        numFrames * 4
-                    );
-
-                    // Extract latest frame values for visualization
-                    const latestFrame = enveloperData.slice(-4);
-                    console.log('DEBUG: Enveloper latest frame:', Array.from(latestFrame));
-
-                    this.advancedVisualization.updateEnveloper(latestFrame);
-                }
-            } catch (error) {
-                console.error('Error getting enveloper data:', error);
+            // Update vowel space (only if enabled)
+            if (this.visualizationEnabled.vowelSpace) {
+                this.advancedVisualization.updateVowelSpace(data.vowelCoord);
             }
 
-            // Get frontend spectrogram data from WASM
-            try {
-                const frontendOutputPtr = this.wasmLoader.functions.TactileGetFrontendOutput();
-                const numChannels = this.wasmLoader.functions.TactileGetFrontendNumChannels();
+            // Update tactile plot (only if enabled)
+            if (this.visualizationEnabled.tactileHistory) {
+                this.advancedVisualization.updateTactile(data.volumeMeters);
+            }
 
-                if (frontendOutputPtr && numChannels > 0) {
-                    // Read frontend output (single frame, all channels)
-                    const frontendData = new Float32Array(
-                        this.wasmLoader.module.HEAPF32.buffer,
-                        frontendOutputPtr,
-                        numChannels
-                    );
+            // Get enveloper data from WASM (only if enabled)
+            if (this.visualizationEnabled.enveloper) {
+                try {
+                    const enveloperOutputPtr = this.wasmLoader.functions.TactileGetEnveloperOutput();
+                    const numFrames = this.wasmLoader.functions.TactileGetNumOutputFrames();
 
-                    console.log('DEBUG: Frontend latest frame:', Array.from(frontendData).slice(0, 5));
+                    if (enveloperOutputPtr && numFrames > 0) {
+                        // Read enveloper output (4 channels, interleaved)
+                        const enveloperData = new Float32Array(
+                            this.wasmLoader.module.HEAPF32.buffer,
+                            enveloperOutputPtr,
+                            numFrames * 4
+                        );
 
-                    this.advancedVisualization.updateSpectrogram(Array.from(frontendData));
+                        // Extract latest frame values for visualization
+                        const latestFrame = enveloperData.slice(-4);
+                        this.advancedVisualization.updateEnveloper(latestFrame);
+                    }
+                } catch (error) {
+                    console.error('Error getting enveloper data:', error);
                 }
-            } catch (error) {
-                console.error('Error getting frontend data:', error);
+            }
+
+            // Get frontend spectrogram data from WASM (only if enabled)
+            if (this.visualizationEnabled.spectrogram) {
+                try {
+                    const frontendOutputPtr = this.wasmLoader.functions.TactileGetFrontendOutput();
+                    const numChannels = this.wasmLoader.functions.TactileGetFrontendNumChannels();
+
+                    if (frontendOutputPtr && numChannels > 0) {
+                        // Read frontend output (single frame, all channels)
+                        const frontendData = new Float32Array(
+                            this.wasmLoader.module.HEAPF32.buffer,
+                            frontendOutputPtr,
+                            numChannels
+                        );
+
+                        this.advancedVisualization.updateSpectrogram(Array.from(frontendData));
+                    }
+                } catch (error) {
+                    console.error('Error getting frontend data:', error);
+                }
             }
         }
     }

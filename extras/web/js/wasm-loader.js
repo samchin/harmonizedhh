@@ -211,7 +211,7 @@ class WASMLoader {
         const consoleOutput = document.getElementById('console-output');
         if (consoleOutput) {
             const timestamp = new Date().toLocaleTimeString();
-            const prefix = type === 'error' ? '❌' : '✓';
+            const prefix = type === 'error' ? 'ERROR' : 'OK';
             consoleOutput.textContent += `\n[${timestamp}] ${prefix} ${message}`;
             consoleOutput.scrollTop = consoleOutput.scrollHeight;
         }

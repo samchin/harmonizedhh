@@ -22,6 +22,10 @@ class AdvancedVisualization {
         // Max history length
         this.maxHistoryLength = 500;
 
+        // Performance: Use requestAnimationFrame for smooth updates
+        this.animationFrameId = null;
+        this.isAnimating = false;
+
         // Plotly configs
         this.plotlyConfig = {
             responsive: true,
@@ -38,7 +42,57 @@ class AdvancedVisualization {
         this.initEnveloperPlot();
         this.initVowelSpacePlot();
         this.initTactilePlot();
+
+        // Start animation loop for smooth updates
+        this.startAnimationLoop();
+
         console.log('Advanced visualization initialized');
+    }
+
+    /**
+     * Start animation loop using requestAnimationFrame
+     */
+    startAnimationLoop() {
+        if (this.isAnimating) return;
+        this.isAnimating = true;
+
+        const animate = () => {
+            // Update plots that have pending changes
+            if (this.shouldUpdateSpectrogram) {
+                this.renderSpectrogram();
+                this.shouldUpdateSpectrogram = false;
+            }
+            if (this.shouldUpdateEnveloper) {
+                this.renderEnveloper();
+                this.shouldUpdateEnveloper = false;
+            }
+            if (this.shouldUpdateVowel) {
+                this.renderVowelSpace();
+                this.shouldUpdateVowel = false;
+            }
+            if (this.shouldUpdateTactile) {
+                this.renderTactile();
+                this.shouldUpdateTactile = false;
+            }
+
+            // Continue loop
+            if (this.isAnimating) {
+                this.animationFrameId = requestAnimationFrame(animate);
+            }
+        };
+
+        this.animationFrameId = requestAnimationFrame(animate);
+    }
+
+    /**
+     * Stop animation loop
+     */
+    stopAnimationLoop() {
+        this.isAnimating = false;
+        if (this.animationFrameId) {
+            cancelAnimationFrame(this.animationFrameId);
+            this.animationFrameId = null;
+        }
     }
 
     /**

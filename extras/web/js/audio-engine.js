@@ -131,7 +131,7 @@ class AudioEngine {
         // Log first few chunks to confirm audio is flowing
         this._audioChunkCount = (this._audioChunkCount || 0) + 1;
         if (this._audioChunkCount <= 3) {
-            console.log(`📊 Audio chunk #${this._audioChunkCount} received (${bufferSize} samples)`);
+            console.log(`Audio chunk #${this._audioChunkCount} received (${bufferSize} samples)`);
         }
 
         if (!this.isProcessing) return;

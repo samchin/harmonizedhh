@@ -60,7 +60,7 @@ class Visualization {
         if (!mapping || mapping.length === 0) {
             container.innerHTML = `
                 <div class="text-center text-muted py-4">
-                    <p>⏳ Waiting for channel mapping...</p>
+                    <p>Waiting for channel mapping...</p>
                     <p class="small">Configure channel mapping in System Status tab</p>
                 </div>
             `;

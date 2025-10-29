@@ -420,6 +420,53 @@
 
                     <!-- Advanced Visualization Tab -->
                     <div class="tab-pane fade" id="advanced-viz-pane" role="tabpanel">
+                        <!-- Performance Settings -->
+                        <div class="card mb-3">
+                            <div class="card-header">
+                                <h5 class="mb-0">Performance Settings</h5>
+                            </div>
+                            <div class="card-body">
+                                <p class="text-muted small mb-2">Disable visualizations to reduce CPU load and prevent
+                                    audio clicking</p>
+                                <div class="mb-3">
+                                    <button id="disable-all-viz-btn" class="btn btn-sm btn-warning">Disable All (Max
+                                        Performance)</button>
+                                    <button id="enable-all-viz-btn" class="btn btn-sm btn-secondary">Enable All</button>
+                                </div>
+                                <div class="row">
+                                    <div class="col-md-3">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="toggle-spectrogram"
+                                                checked>
+                                            <label class="form-check-label" for="toggle-spectrogram">Spectrogram</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="toggle-vowel-space"
+                                                checked>
+                                            <label class="form-check-label" for="toggle-vowel-space">Vowel Space</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="toggle-enveloper"
+                                                checked>
+                                            <label class="form-check-label" for="toggle-enveloper">Enveloper</label>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="toggle-tactile-history"
+                                                checked>
+                                            <label class="form-check-label" for="toggle-tactile-history">Tactile
+                                                History</label>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="row">
                             <div class="col-md-6">
                                 <div class="card">
