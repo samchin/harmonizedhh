@@ -55,6 +55,11 @@ class HapticOutput {
         // Output gains (can adjust per channel, initialize with max 8 channels)
         this.outputGains = new Float32Array(8).fill(1.0);
 
+        // NEW: ChannelMerger + GainNode routing matrix
+        this.channelMerger = null;
+        this.tactileSourceNodes = [];  // 10 AudioWorkletNodes (one per tactile channel)
+        this.routingGainNodes = [];    // 10 x 8 matrix of GainNodes for routing
+
         // AudioWorklet or ScriptProcessor
         this.processorNode = null;
     }
@@ -118,6 +123,20 @@ class HapticOutput {
                 console.log(`  ${channelNames[tactileIndex]} → Output ${outputIndex + 1}`);
             }
         });
+
+        // Update routing matrix if running
+        if (this.isRunning) {
+            this.updateRoutingMatrix();
+        }
+
+        // Legacy: If old AudioWorklet is running, send updated mapping
+        if (this.processorNode && this.processorNode.port) {
+            this.processorNode.port.postMessage({
+                type: 'mapping',
+                mapping: Array.from(this.channelMapping)
+            });
+            console.log('Updated worklet with new mapping');
+        }
     }
 
     /**
@@ -146,11 +165,55 @@ class HapticOutput {
             sampleRate: this.sampleRate
         });
 
+        console.log('AudioContext created');
+        console.log('Destination before setSinkId:');
+        console.log('  maxChannelCount:', this.audioContext.destination.maxChannelCount);
+        console.log('  numberOfInputs:', this.audioContext.destination.numberOfInputs);
+        console.log('  numberOfOutputs:', this.audioContext.destination.numberOfOutputs);
+        console.log('  channelCount:', this.audioContext.destination.channelCount);
+        console.log('  channelCountMode:', this.audioContext.destination.channelCountMode);
+
         // Set output device using setSinkId if supported
         try {
-            if (this.audioContext.setSinkId) {
+            // Handle 'default' device (Safari fallback)
+            if (this.selectedDeviceId === 'default') {
+                console.log('Using default audio output (Safari)');
+                // Don't try setSinkId with 'default'
+            } else if (this.audioContext.setSinkId) {
                 await this.audioContext.setSinkId(this.selectedDeviceId);
                 console.log(`Audio output routed to device: ${this.selectedDeviceId}`);
+
+                // Check maxChannelCount after setSinkId
+                console.log('Destination after setSinkId:');
+                console.log('  maxChannelCount:', this.audioContext.destination.maxChannelCount);
+                console.log('  channelCount:', this.audioContext.destination.channelCount);
+                console.log('  channelCountMode:', this.audioContext.destination.channelCountMode);
+
+                // Set destination to use explicit channel count
+                // This is KEY for multichannel output!
+                try {
+                    const maxChannels = this.audioContext.destination.maxChannelCount;
+                    const requestedChannels = Math.min(this.channels, maxChannels);
+
+                    console.log(`Setting destination channelCountMode to 'explicit'`);
+                    this.audioContext.destination.channelCountMode = 'explicit';
+
+                    console.log(`Setting destination channelCount to ${requestedChannels}`);
+                    this.audioContext.destination.channelCount = requestedChannels;
+
+                    console.log('✅ Destination configured:');
+                    console.log('  channelCountMode:', this.audioContext.destination.channelCountMode);
+                    console.log('  channelCount:', this.audioContext.destination.channelCount);
+                    console.log('  maxChannelCount:', this.audioContext.destination.maxChannelCount);
+                } catch (e) {
+                    console.error('❌ Failed to set destination channel count:', e);
+                }
+
+                // Check if we can query more info about the sink
+                if (this.audioContext.getSinkId) {
+                    const sinkId = await this.audioContext.getSinkId();
+                    console.log('  Current sink ID:', sinkId);
+                }
             } else {
                 console.warn('setSinkId not supported - using default output');
                 console.warn('Note: Output may not go to selected device');
@@ -169,7 +232,7 @@ class HapticOutput {
     }
 
     /**
-     * Start audio output
+     * Start audio output using ChannelMerger + GainNode routing matrix
      */
     async start() {
         if (this.isRunning) {
@@ -181,61 +244,123 @@ class HapticOutput {
             throw new Error('Audio context not initialized. Call initialize() first.');
         }
 
-        console.log('Starting haptic audio output...');
+        console.log('Starting haptic audio output with ChannelMerger routing...');
 
         // Resume audio context if suspended
         if (this.audioContext.state === 'suspended') {
             await this.audioContext.resume();
         }
 
-        // Create processor node for audio generation
-        // Using ScriptProcessor for now (deprecated but widely supported)
-        // TODO: Migrate to AudioWorklet for better performance
-        const bufferSize = 512;
+        const maxChannels = this.audioContext.destination.maxChannelCount;
+        console.log(`Destination maxChannelCount: ${maxChannels}`);
+        console.log(`Requested channels: ${this.channels}`);
 
-        // Get maximum channels supported by the audio context
-        const maxChannels = this.audioContext.destination.maxChannelCount || 8;
-        const actualOutputChannels = Math.min(this.channels, maxChannels);
+        // Create ChannelMerger with the number of output channels we want
+        this.channelMerger = this.audioContext.createChannelMerger(this.channels);
+        console.log(`Created ChannelMerger with ${this.channels} inputs`);
 
-        console.log(`Creating ScriptProcessor: ${actualOutputChannels} channels (requested ${this.channels}, max ${maxChannels})`);
-        console.log(`Audio context destination:`, this.audioContext.destination);
-        console.log(`destination.maxChannelCount:`, this.audioContext.destination.maxChannelCount);
-
-        try {
-            this.processorNode = this.audioContext.createScriptProcessor(
-                bufferSize,
-                0,  // No input
-                actualOutputChannels  // Actual channel count
-            );
-            console.log(`ScriptProcessor created successfully`);
-        } catch (error) {
-            console.error(`Failed to create ScriptProcessor with ${actualOutputChannels} channels:`, error);
-            console.log('Falling back to 2 channels');
-
-            // Fallback to 2 channels if requested channel count fails
-            this.processorNode = this.audioContext.createScriptProcessor(
-                bufferSize,
-                0,
-                2  // Fallback to 2 channels
-            );
-            console.warn(`Created ScriptProcessor with 2 channels as fallback`);
+        // Load AudioWorklet module for carrier generation
+        if (!this.audioContext.audioWorkletLoaded) {
+            console.log('Loading carrier-worklet-processor...');
+            await this.audioContext.audioWorklet.addModule('./carrier-worklet-processor.js');
+            this.audioContext.audioWorkletLoaded = true;
         }
 
-        // Audio processing callback
-        this.processorNode.onaudioprocess = (event) => {
-            this.processAudio(event);
-        };
+        // Create 10 tactile source nodes (one per tactile channel)
+        // Each generates a 170Hz carrier modulated by its amplitude
+        this.tactileSourceNodes = [];
+        this.routingGainNodes = [];
 
-        // Connect to destination
-        // Note: setSinkId should have routed this to the selected audio device
-        this.processorNode.connect(this.audioContext.destination);
+        for (let tactileChannel = 0; tactileChannel < 10; tactileChannel++) {
+            // Create AudioWorklet node for this tactile channel
+            const sourceNode = new AudioWorkletNode(
+                this.audioContext,
+                'carrier-worklet-processor',
+                {
+                    numberOfOutputs: 1,
+                    outputChannelCount: [1]  // Mono output
+                }
+            );
+
+            // Send carrier frequency and sample rate
+            sourceNode.port.postMessage({
+                type: 'params',
+                carrierFreq: this.carrierFreq,
+                sampleRate: this.sampleRate,
+                channelIndex: tactileChannel
+            });
+
+            this.tactileSourceNodes.push(sourceNode);
+
+            // Create routing gain nodes for this tactile channel
+            // One gain node per output channel
+            const gainNodesForThisChannel = [];
+            for (let outputChannel = 0; outputChannel < this.channels; outputChannel++) {
+                const gainNode = this.audioContext.createGain();
+                gainNode.gain.value = 0.0;  // Start with all routing disabled
+
+                // Connect: source -> gain -> merger input
+                sourceNode.connect(gainNode);
+                gainNode.connect(this.channelMerger, 0, outputChannel);
+
+                gainNodesForThisChannel.push(gainNode);
+            }
+            this.routingGainNodes.push(gainNodesForThisChannel);
+        }
+
+        console.log(`Created ${this.tactileSourceNodes.length} tactile source nodes`);
+        console.log(`Created ${this.routingGainNodes.length}x${this.channels} routing gain matrix`);
+
+        // Connect merger to destination
+        this.channelMerger.connect(this.audioContext.destination);
+
+        // Apply initial channel mapping
+        this.updateRoutingMatrix();
 
         this.isRunning = true;
-        const actualChannels = this.processorNode.numberOfOutputs || this.channels;
-        console.log(`Haptic output started: ${this.sampleRate}Hz, ${actualChannels} channels (configured for ${this.channels})`);
+
+        console.log(`✅ Haptic output started: ${this.sampleRate}Hz, ${this.channels} channels`);
         console.log(`Carrier frequency: ${this.carrierFreq}Hz`);
         console.log(`Routing to device: ${this.deviceId}`);
-        console.log(`maxChannelCount: ${this.audioContext.destination.maxChannelCount}`);
+        console.log(`Channel mapping:`, this.channelMapping);
+    }
+
+    /**
+     * Update routing matrix based on current channel mapping
+     * Sets gain values to route tactile channels to output channels
+     */
+    updateRoutingMatrix() {
+        if (!this.routingGainNodes || this.routingGainNodes.length === 0) {
+            return;
+        }
+
+        console.log('Updating routing matrix...');
+
+        // First, set all gains to 0 (disable all routing)
+        for (let tactileChannel = 0; tactileChannel < 10; tactileChannel++) {
+            for (let outputChannel = 0; outputChannel < this.channels; outputChannel++) {
+                this.routingGainNodes[tactileChannel][outputChannel].gain.value = 0.0;
+            }
+        }
+
+        // Now enable routing based on channel mapping
+        // channelMapping[outputChannel] = tactileChannel
+        const activeMapping = this.customMapping || this.channelMapping;
+
+        for (let outputChannel = 0; outputChannel < activeMapping.length; outputChannel++) {
+            const tactileChannel = activeMapping[outputChannel];
+
+            if (tactileChannel !== null && tactileChannel !== undefined &&
+                tactileChannel >= 0 && tactileChannel < 10) {
+                // Enable routing: tactile channel -> output channel
+                this.routingGainNodes[tactileChannel][outputChannel].gain.value =
+                    this.outputGains[outputChannel] || 1.0;
+
+                console.log(`  Route: Tactile ${tactileChannel} → Output ${outputChannel} (gain: ${this.outputGains[outputChannel] || 1.0})`);
+            }
+        }
+
+        console.log('Routing matrix updated');
     }
 
     /**
@@ -248,6 +373,31 @@ class HapticOutput {
 
         console.log('Stopping haptic audio output...');
 
+        // Disconnect all source nodes
+        if (this.tactileSourceNodes) {
+            this.tactileSourceNodes.forEach(node => {
+                node.disconnect();
+            });
+            this.tactileSourceNodes = [];
+        }
+
+        // Disconnect all gain nodes
+        if (this.routingGainNodes) {
+            this.routingGainNodes.forEach(gainArray => {
+                gainArray.forEach(gainNode => {
+                    gainNode.disconnect();
+                });
+            });
+            this.routingGainNodes = [];
+        }
+
+        // Disconnect merger
+        if (this.channelMerger) {
+            this.channelMerger.disconnect();
+            this.channelMerger = null;
+        }
+
+        // Legacy: disconnect old processor node if it exists
         if (this.processorNode) {
             this.processorNode.disconnect();
             this.processorNode = null;
@@ -333,6 +483,26 @@ class HapticOutput {
         // Update current amplitudes (10 tactile channels)
         for (let i = 0; i < 10; i++) {
             this.currentAmplitudes[i] = tactileData[i];
+        }
+
+        // Send amplitude to each tactile source node
+        if (this.tactileSourceNodes && this.tactileSourceNodes.length === 10) {
+            for (let i = 0; i < 10; i++) {
+                if (this.tactileSourceNodes[i] && this.tactileSourceNodes[i].port) {
+                    this.tactileSourceNodes[i].port.postMessage({
+                        type: 'amplitude',
+                        value: this.currentAmplitudes[i]
+                    });
+                }
+            }
+        }
+
+        // Legacy: Send to old processor node if using it
+        if (this.processorNode && this.processorNode.port) {
+            this.processorNode.port.postMessage({
+                type: 'update',
+                amplitudes: Array.from(this.currentAmplitudes)
+            });
         }
     }
 
@@ -421,10 +591,35 @@ class HapticOutput {
     static async getAllOutputDevices() {
         try {
             // Request permission first to get device labels
-            await navigator.mediaDevices.getUserMedia({ audio: true });
+            // Safari requires explicit permission
+            try {
+                await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch (permError) {
+                console.log('getUserMedia permission request:', permError.name);
+                // Continue anyway - Safari might still enumerate devices
+            }
+
             const devices = await navigator.mediaDevices.enumerateDevices();
+            console.log('enumerateDevices returned:', devices.length, 'devices');
 
             const outputDevices = devices.filter(d => d.kind === 'audiooutput');
+            console.log('Filtered to output devices:', outputDevices.length);
+
+            // Safari fallback: if no devices found, check if we have default device
+            if (outputDevices.length === 0) {
+                console.warn('No output devices found - this may be a Safari limitation');
+                console.warn('Safari does not support enumerating output devices like Chrome does');
+
+                // Return a default device entry
+                return {
+                    success: true,
+                    devices: [{
+                        id: 'default',
+                        label: 'Default Output (Safari)',
+                        isUSB: false
+                    }]
+                };
+            }
 
             // Sort: USB devices first, then others
             outputDevices.sort((a, b) => {
