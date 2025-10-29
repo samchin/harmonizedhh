@@ -260,6 +260,18 @@ class Visualization {
     }
 
     /**
+     * Reset all volume meters to zero
+     */
+    resetVolumeMeters() {
+        this.volumeMeters.forEach((meter) => {
+            meter.fill.style.width = '0%';
+            meter.value.textContent = '0%';
+            meter.fill.style.background = 'linear-gradient(90deg, #10b981, #6366f1)';
+        });
+        console.log('Volume meters reset');
+    }
+
+    /**
      * Add waveform data
      */
     addWaveformData(audioData) {

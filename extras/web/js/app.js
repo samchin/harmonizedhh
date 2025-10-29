@@ -333,9 +333,11 @@ class App {
         // Reset on pause/end
         this.elements.testAudio.onended = () => {
             testAudioInitialized = false;
+            this.visualization.resetVolumeMeters();
         };
         this.elements.testAudio.onpause = () => {
             testAudioInitialized = false;
+            this.visualization.resetVolumeMeters();
         };
 
         // Video upload
@@ -534,6 +536,9 @@ class App {
         this.elements.micStartBtn.disabled = false;
         this.elements.micStopBtn.disabled = true;
         this.updateStatus('ready', 'Processor Ready');
+
+        // Reset volume meters to zero
+        this.visualization.resetVolumeMeters();
 
         console.log('Microphone stopped');
     }
